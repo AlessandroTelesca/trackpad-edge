@@ -62,3 +62,7 @@ systemctl --user disable --now edge-motion
 rm ~/.local/bin/edge-motion ~/.config/systemd/user/edge-motion.service
 sudo rm /etc/udev/rules.d/70-edge-motion.rules
 ```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
