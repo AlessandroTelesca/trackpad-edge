@@ -1,11 +1,11 @@
-# edge-motion
+# trackpad-edge
 
 Touchpad **edge motion** for Linux/Wayland (GNOME, KDE, anything that uses libinput).
 
 When your finger slides into the edge of the touchpad, the cursor keeps moving
 slowly in the direction it was going, the way the old Synaptics driver
 and many Windows/macOS drivers do it. libinput doesn't offer this, so
-edge-motion runs as a small user daemon:
+trackpad-edge runs as a small user daemon:
 
 - It reads the touchpad's raw events (without grabbing it, so normal input is unaffected).
 - When a **single finger** enters the edge band **while moving towards that edge**,
@@ -26,7 +26,7 @@ cd trackpad-edge
 ```
 
 The installer copies the script to `~/.local/bin`, installs a systemd **user**
-service, and adds a udev rule (`/etc/udev/rules.d/70-edge-motion.rules`) that gives
+service, and adds a udev rule (`/etc/udev/rules.d/70-trackpad-edge.rules`) that gives
 the logged-in user access to touchpad event nodes and `/dev/uinput`. It does not add
 you to the `input` group, which would expose your keyboard too.
 
@@ -34,8 +34,8 @@ If the service can't open the device right after install, log out and back in on
 
 ## Tuning
 
-Edit `ExecStart` in `~/.config/systemd/user/edge-motion.service`
-(then `systemctl --user daemon-reload && systemctl --user restart edge-motion`):
+Edit `ExecStart` in `~/.config/systemd/user/trackpad-edge.service`
+(then `systemctl --user daemon-reload && systemctl --user restart trackpad-edge`):
 
 | option | default | meaning |
 |---|---|---|
@@ -46,21 +46,21 @@ Edit `ExecStart` in `~/.config/systemd/user/edge-motion.service`
 | `--device NAME` | autodetect | name substring or `/dev/input/eventN` |
 | `-v` | | log glide start/stop |
 
-Example: `ExecStart=%h/.local/bin/edge-motion --edge 5 --speed 250 --edges left,right,top`
+Example: `ExecStart=%h/.local/bin/trackpad-edge --edge 5 --speed 250 --edges left,right,top`
 
 The virtual pointer appears as a mouse, so the desktop's *mouse* speed and
 acceleration settings also affect glide speed. With GNOME's touchpad option
 "disable while external mouse is connected" turned on, the virtual
 pointer would disable your touchpad. Leave that option off.
 
-Try it in the foreground first: `systemctl --user stop edge-motion; edge-motion -v`
+Try it in the foreground first: `systemctl --user stop trackpad-edge; trackpad-edge -v`
 
 ## Uninstall
 
 ```sh
-systemctl --user disable --now edge-motion
-rm ~/.local/bin/edge-motion ~/.config/systemd/user/edge-motion.service
-sudo rm /etc/udev/rules.d/70-edge-motion.rules
+systemctl --user disable --now trackpad-edge
+rm ~/.local/bin/trackpad-edge ~/.config/systemd/user/trackpad-edge.service
+sudo rm /etc/udev/rules.d/70-trackpad-edge.rules
 ```
 
 ## License

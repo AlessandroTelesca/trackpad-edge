@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""edge-motion: keep the cursor gliding when your finger reaches the touchpad edge.
+"""trackpad-edge: keep the cursor gliding when your finger reaches the touchpad edge.
 
 libinput (and so GNOME on Wayland) has no "edge motion" feature. This daemon
 reads the touchpad's raw events. When a single finger slides into the edge
@@ -86,16 +86,16 @@ def main():
 
     dev = find_touchpad(args.device)
     if dev is None:
-        log("edge-motion: no touchpad found (or no permission to read /dev/input/event*)")
+        log("trackpad-edge: no touchpad found (or no permission to read /dev/input/event*)")
         sys.exit(1)
-    log(f"edge-motion: using {dev.path} ({dev.name})")
+    log(f"trackpad-edge: using {dev.path} ({dev.name})")
 
     ax = Axis(dev.absinfo(e.ABS_X), 100.0)
     ay = Axis(dev.absinfo(e.ABS_Y), 65.0)
-    log(f"edge-motion: pad {ax.size_mm:.0f} x {ay.size_mm:.0f} mm, edge band {args.edge} mm")
+    log(f"trackpad-edge: pad {ax.size_mm:.0f} x {ay.size_mm:.0f} mm, edge band {args.edge} mm")
 
     ui = evdev.UInput({e.EV_REL: [e.REL_X, e.REL_Y], e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT]},
-                      name="edge-motion virtual pointer")
+                      name="trackpad-edge virtual pointer")
 
     # touch state
     x = y = None          # current position (mm)
@@ -140,7 +140,7 @@ def main():
             try:
                 events = list(dev.read())
             except OSError as err:
-                log(f"edge-motion: device lost ({err}), exiting")
+                log(f"trackpad-edge: device lost ({err}), exiting")
                 sys.exit(2)
             for ev in events:
                 if ev.type == e.EV_ABS:

@@ -4,7 +4,7 @@ After=graphical-session.target
 PartOf=graphical-session.target
 
 [Service]
-ExecStart=%h/.local/bin/edge-motion
+ExecStart=%h/.local/bin/trackpad-edge
 Restart=always
 RestartSec=2
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install edge-motion for the current user. Asks for sudo once for the udev rule.
+# Install trackpad-edge for the current user. Asks for sudo once for the udev rule.
 set -e
 cd "$(dirname "$0")"
 
@@ -8,13 +8,13 @@ python3 -c 'import evdev' 2>/dev/null || {
     exit 1
 }
 
-install -Dm755 edge-motion "$HOME/.local/bin/edge-motion"
-install -Dm644 edge-motion.service "$HOME/.config/systemd/user/edge-motion.service"
+install -Dm755 trackpad-edge "$HOME/.local/bin/trackpad-edge"
+install -Dm644 trackpad-edge.service "$HOME/.config/systemd/user/trackpad-edge.service"
 
-sudo install -Dm644 70-edge-motion.rules /etc/udev/rules.d/70-edge-motion.rules
+sudo install -Dm644 70-trackpad-edge.rules /etc/udev/rules.d/70-trackpad-edge.rules
 sudo udevadm control --reload
 sudo udevadm trigger --subsystem-match=input --subsystem-match=misc
 
 systemctl --user daemon-reload
-systemctl --user enable --now edge-motion.service
-echo "edge-motion installed and running. Logs: journalctl --user -u edge-motion -f"
+systemctl --user enable --now trackpad-edge.service
+echo "trackpad-edge installed and running. Logs: journalctl --user -u trackpad-edge -f"
