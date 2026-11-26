@@ -1,0 +1,5 @@
+# Let the logged-in user read touchpad event nodes (needed by edge-motion).
+# Scoped to touchpads only, via systemd-logind's uaccess ACL.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TAG+="uaccess"
+# Let the logged-in user create the virtual pointer.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess"

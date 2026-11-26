@@ -1,0 +1,12 @@
+[Unit]
+Description=Touchpad edge motion (keep cursor moving at the touchpad edge)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/edge-motion
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""edge-motion: keep the cursor gliding when your finger reaches the touchpad edge.
+
+libinput (and so GNOME on Wayland) has no "edge motion" feature. This daemon
+reads the touchpad's raw events. When a single finger slides into the edge
+band of the pad while moving, it keeps pushing the pointer, through a virtual
+uinput mouse, in the direction the finger was travelling, until the finger
+leaves the edge band, lifts, a second finger lands or a button is pressed.
+
+The touchpad itself is never grabbed, so normal input is untouched.
+"""
+
+import argparse
+import math
+import select
+import sys
+import time
+
+import evdev
+from evdev import ecodes as e
+
+FINGER_TOOLS = {
+    e.BTN_TOOL_FINGER: 1,
+    e.BTN_TOOL_DOUBLETAP: 2,
+    e.BTN_TOOL_TRIPLETAP: 3,
+    e.BTN_TOOL_QUADTAP: 4,
+    e.BTN_TOOL_QUINTTAP: 5,
+}
+BUTTONS = {e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE}
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+def find_touchpad(name_hint):
+    for path in evdev.list_devices():
+        try:
+            dev = evdev.InputDevice(path)
+        except OSError:
+            continue
+        caps = dev.capabilities()
+        keys = caps.get(e.EV_KEY, [])
+        abs_codes = [c for c, _ in caps.get(e.EV_ABS, [])]
+        if name_hint:
+            if name_hint.lower() in dev.name.lower() or name_hint == path:
+                return dev
+        elif (e.BTN_TOOL_FINGER in keys and e.ABS_X in abs_codes
+              and e.ABS_MT_POSITION_X in abs_codes
+              and e.INPUT_PROP_DIRECT not in dev.input_props()):
+            return dev
+        dev.close()
+    return None
+
+
+class Axis:
+    def __init__(self, info, size_mm_fallback):
+        self.min, self.max = info.min, info.max
+        res = info.resolution
+        if not res:
+            res = (self.max - self.min) / size_mm_fallback
+        self.res = res  # units per mm
+
+    def mm(self, v):
+        return (v - self.min) / self.res
+
+    @property
+    def size_mm(self):
+        return (self.max - self.min) / self.res
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--device", help="touchpad name substring or /dev/input/eventN (default: autodetect)")
+    ap.add_argument("--edge", type=float, default=4.0, help="edge band width in mm (default 4)")
+    ap.add_argument("--speed", type=float, default=350.0, help="glide speed in pointer units/s (default 350)")
+    ap.add_argument("--min-velocity", type=float, default=15.0,
+                    help="finger speed in mm/s needed when entering the edge to start gliding (default 15)")
+    ap.add_argument("--rate", type=float, default=125.0, help="events per second while gliding (default 125)")
+    ap.add_argument("--edges", default="left,right,top,bottom",
+                    help="comma-separated edges that trigger gliding (default all)")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    args = ap.parse_args()
+    enabled_edges = {s.strip() for s in args.edges.split(",") if s.strip()}
+
+    dev = find_touchpad(args.device)
+    if dev is None:
+        log("edge-motion: no touchpad found (or no permission to read /dev/input/event*)")
+        sys.exit(1)
+    log(f"edge-motion: using {dev.path} ({dev.name})")
+
+    ax = Axis(dev.absinfo(e.ABS_X), 100.0)
+    ay = Axis(dev.absinfo(e.ABS_Y), 65.0)
+    log(f"edge-motion: pad {ax.size_mm:.0f} x {ay.size_mm:.0f} mm, edge band {args.edge} mm")
+
+    ui = evdev.UInput({e.EV_REL: [e.REL_X, e.REL_Y], e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT]},
+                      name="edge-motion virtual pointer")
+
+    # touch state
+    x = y = None          # current position (mm)
+    px = py = None        # position at previous SYN_REPORT
+    pt = None             # time of previous SYN_REPORT
+    vx = vy = 0.0         # smoothed velocity (mm/s)
+    touching = False
+    fingers = 0
+    buttons_down = set()
+    was_inside = False    # finger has been outside the edge band during this touch
+    gliding = False
+    gx = gy = 0.0         # glide direction (unit vector)
+    accx = accy = 0.0     # sub-pixel remainder
+    last_tick = 0.0
+    tick = 1.0 / args.rate
+
+    def edge_normals(mx, my):
+        """Outward normals of the edge bands the point is in."""
+        n = []
+        if "left" in enabled_edges and mx < args.edge:
+            n.append((-1, 0))
+        if "right" in enabled_edges and mx > ax.size_mm - args.edge:
+            n.append((1, 0))
+        if "top" in enabled_edges and my < args.edge:
+            n.append((0, -1))
+        if "bottom" in enabled_edges and my > ay.size_mm - args.edge:
+            n.append((0, 1))
+        return n
+
+    def stop(reason):
+        nonlocal gliding, accx, accy
+        if gliding and args.verbose:
+            log(f"glide stop: {reason}")
+        gliding = False
+        accx = accy = 0.0
+
+    while True:
+        timeout = max(0.0, last_tick + tick - time.monotonic()) if gliding else None
+        r, _, _ = select.select([dev.fd], [], [], timeout)
+
+        if r:
+            try:
+                events = list(dev.read())
+            except OSError as err:
+                log(f"edge-motion: device lost ({err}), exiting")
+                sys.exit(2)
+            for ev in events:
+                if ev.type == e.EV_ABS:
+                    if ev.code == e.ABS_X:
+                        x = ax.mm(ev.value)
+                    elif ev.code == e.ABS_Y:
+                        y = ay.mm(ev.value)
+                elif ev.type == e.EV_KEY:
+                    if ev.code == e.BTN_TOUCH:
+                        touching = bool(ev.value)
+                        if not touching:
+                            stop("lift")
+                            px = py = pt = None
+                            vx = vy = 0.0
+                            was_inside = False
+                    elif ev.code in FINGER_TOOLS:
+                        if ev.value:
+                            fingers = FINGER_TOOLS[ev.code]
+                        elif fingers == FINGER_TOOLS[ev.code]:
+                            fingers = 0
+                    elif ev.code in BUTTONS:
+                        if ev.value:
+                            buttons_down.add(ev.code)
+                        else:
+                            buttons_down.discard(ev.code)
+                elif ev.type == e.EV_SYN and ev.code == e.SYN_REPORT:
+                    if not touching or x is None or y is None:
+                        continue
+                    now = ev.timestamp()
+                    if px is not None and now > pt:
+                        dt = now - pt
+                        ivx, ivy = (x - px) / dt, (y - py) / dt
+                        a = min(1.0, dt / 0.04)  # ~40 ms smoothing
+                        vx += a * (ivx - vx)
+                        vy += a * (ivy - vy)
+                    px, py, pt = x, y, now
+
+                    if fingers > 1 or buttons_down:
+                        stop("multi-finger/button")
+                        was_inside = False if buttons_down else was_inside
+                        continue
+
+                    normals = edge_normals(x, y)
+                    if not normals:
+                        was_inside = True
+                        stop("left edge band")
+                        continue
+
+                    if gliding or not was_inside:
+                        continue
+                    speed = math.hypot(vx, vy)
+                    if speed < args.min_velocity:
+                        continue
+                    dx, dy = vx / speed, vy / speed
+                    # must be heading into one of the edges we're touching
+                    if max(dx * nx + dy * ny for nx, ny in normals) <= 0.3:
+                        continue
+                    gliding, gx, gy = True, dx, dy
+                    last_tick = time.monotonic()
+                    if args.verbose:
+                        log(f"glide start: dir=({gx:+.2f},{gy:+.2f}) finger={speed:.0f} mm/s")
+
+        if gliding:
+            now = time.monotonic()
+            if now - last_tick >= tick:
+                dt = min(now - last_tick, 0.05)
+                last_tick = now
+                accx += gx * args.speed * dt
+                accy += gy * args.speed * dt
+                ix, iy = int(accx), int(accy)
+                accx -= ix
+                accy -= iy
+                if ix or iy:
+                    if ix:
+                        ui.write(e.EV_REL, e.REL_X, ix)
+                    if iy:
+                        ui.write(e.EV_REL, e.REL_Y, iy)
+                    ui.syn()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
